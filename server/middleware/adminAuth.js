@@ -1,0 +1,19 @@
+import crypto from 'node:crypto';
+import db from '../database/db.js';
+const secret=()=>{const s=process.env.ADMIN_TOKEN_SECRET;if(process.env.NODE_ENV==='production'&&(!s||s.length<32))throw new Error('Set ADMIN_TOKEN_SECRET to a random value of at least 32 characters.');return s||'local-development-secret-change-before-deployment';};
+const sign=p=>{const body=Buffer.from(JSON.stringify(p)).toString('base64url');return `${body}.${crypto.createHmac('sha256',secret()).update(body).digest('base64url')}`};
+const hashPassword=p=>{const salt=crypto.randomBytes(16).toString('hex');const hash=crypto.scryptSync(p,salt,64).toString('hex');return `scrypt:${salt}:${hash}`};
+const verifyPassword=(p,stored)=>{if(!stored?.startsWith('scrypt:'))return false;const [,salt,hash]=stored.split(':');const actual=crypto.scryptSync(p,salt,64);const expected=Buffer.from(hash,'hex');return actual.length===expected.length&&crypto.timingSafeEqual(actual,expected)};
+export function loginAdmin(req,res){
+ const {username,password}=req.body||{};if(typeof username!=='string'||typeof password!=='string'||username.length>100||password.length>200)return res.status(400).json({message:'Enter a valid username and password.'});
+ const user=db.prepare('SELECT id,username,full_name,email,password_hash,role,active FROM staff WHERE username=? COLLATE NOCASE').get(username);
+ if(user){if(!user.active||!verifyPassword(password,user.password_hash))return res.status(401).json({message:'Incorrect username or password.'});return res.json({token:sign({sub:user.username,uid:user.id,role:user.role,exp:Date.now()+12*60*60*1000}),user:{id:user.id,username:user.username,name:user.full_name,role:user.role}})}
+ // Environment-backed bootstrap administrator for first-time setup.
+ if(process.env.NODE_ENV==='production'&&(!process.env.ADMIN_USERNAME||!process.env.ADMIN_PASSWORD||process.env.ADMIN_PASSWORD.length<12))return res.status(503).json({message:'Admin bootstrap credentials must be configured securely before production login.'});
+ const expectedUser=process.env.ADMIN_USERNAME||'admin',expectedPass=process.env.ADMIN_PASSWORD||'ChangeMe123!';
+ if(username!==expectedUser||password!==expectedPass)return res.status(401).json({message:'Incorrect username or password.'});
+ res.json({token:sign({sub:expectedUser,uid:null,role:'admin',exp:Date.now()+12*60*60*1000}),user:{username:expectedUser,name:'Workspace Admin',role:'admin'}});
+}
+export function requireAdmin(req,res,next){const token=(req.headers.authorization||'').replace(/^Bearer\s+/i,'');if(!token||!token.includes('.'))return res.status(401).json({message:'Admin sign-in required.'});const [body,sig]=token.split('.');const expected=crypto.createHmac('sha256',secret()).update(body).digest();let supplied;try{supplied=Buffer.from(sig,'base64url')}catch{return res.status(401).json({message:'Invalid admin session.'})}if(supplied.length!==expected.length||!crypto.timingSafeEqual(supplied,expected))return res.status(401).json({message:'Invalid admin session.'});try{const p=JSON.parse(Buffer.from(body,'base64url').toString());if(!p.sub||p.exp<Date.now())return res.status(401).json({message:'Admin session expired. Please sign in again.'});if(p.uid){const user=db.prepare('SELECT id,username,full_name,role,active FROM staff WHERE id=?').get(p.uid);if(!user||!user.active)return res.status(401).json({message:'This team account is inactive.'});req.admin={id:user.id,username:user.username,name:user.full_name,role:user.role}}else req.admin={id:null,username:p.sub,name:'Workspace Admin',role:'admin'};next()}catch{return res.status(401).json({message:'Invalid admin session.'})}}
+export function requireOwner(req,res,next){if(req.admin?.role!=='admin')return res.status(403).json({message:'Only workspace administrators can perform this action.'});next()}
+export {hashPassword};

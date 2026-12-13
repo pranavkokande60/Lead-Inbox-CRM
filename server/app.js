@@ -1,0 +1,22 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import cors from 'cors';
+import dotenv from 'dotenv';
+import routes from './routes/leadRoutes.js';
+import authRoutes from './routes/authRoutes.js';
+import {notFound,errorHandler} from './middleware/errorHandler.js';
+import {rateLimit} from './middleware/rateLimit.js';
+dotenv.config();
+const app=express();
+if(process.env.TRUST_PROXY==='true')app.set('trust proxy',1);
+app.use(cors({origin:process.env.CLIENT_ORIGIN||'http://localhost:5173'}));
+app.use(express.json({limit:'32kb'}));
+app.get('/api/health',(_req,res)=>res.json({status:'ok',service:'lead-inbox-api'}));
+app.use('/api/auth',rateLimit({windowMs:15*60*1000,max:8,skipSuccessful:true,message:'Too many login attempts. Try again in 15 minutes.'}),authRoutes);
+app.use('/api',routes);
+const dist=fileURLToPath(new URL('../client/dist',import.meta.url));
+if(fs.existsSync(dist)){app.use(express.static(dist));app.get(/^(?!\/api).*/,(_req,res)=>res.sendFile(path.join(dist,'index.html')));}
+app.use(notFound);app.use(errorHandler);
+export default app;

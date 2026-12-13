@@ -1,0 +1,14 @@
+import {Router} from 'express';
+import {requireAdmin,requireOwner} from '../middleware/adminAuth.js';
+import {rateLimit} from '../middleware/rateLimit.js';
+import {listLeads,getLead,createLead,updateStage,deleteLead,getStats,listNotes,createNote,listTeam,createTeamMember,updateAssignment,updateFollowUp,listActivities,listReminders,updateTeamMember} from '../controllers/leadController.js';
+const router=Router();
+router.post('/leads',rateLimit({windowMs:10*60*1000,max:8,message:'Too many enquiries from this network. Please try again later.'}),createLead);
+router.use(requireAdmin);
+router.post('/leads/manual',requireOwner,createLead);
+router.get('/stats',getStats); router.get('/reminders',listReminders); router.get('/leads',listLeads); router.get('/leads/:id',getLead);
+router.get('/leads/:id/notes',listNotes); router.post('/leads/:id/notes',createNote);
+router.get('/leads/:id/activities',listActivities); router.patch('/leads/:id/assignment',requireOwner,updateAssignment); router.patch('/leads/:id/follow-up',updateFollowUp);
+router.get('/team',requireOwner,listTeam); router.post('/team',requireOwner,createTeamMember); router.patch('/team/:id/status',requireOwner,updateTeamMember);
+router.patch('/leads/:id/stage',updateStage); router.patch('/leads/:id',updateStage); router.delete('/leads/:id',requireOwner,deleteLead);
+export default router;
